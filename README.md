@@ -1,5 +1,7 @@
 # PICO 4 120Hz Display Unlock
 
+> **Local b9665 / entry7 adaptation (experimental feature branch):** the original v1.2.1 release described below does not support this stock baseline. The local source under `contrib/b9665-entry7/` has passed two ordinary reboot tests on the exact Sharp LS026B3SA b9665 profile: the late, one-time screen cycle automatically clears the initial lines while retaining 120 Hz. See [qualification and recovery handoff](docs/B9665-LOCAL-HANDOFF.md). This is not a general release and does not change support for other panels or firmware. Private firmware payloads and ZIPs are not included.
+
 [中文](#中文) · [English](#english) · [Русский](#русский)
 
 ---
