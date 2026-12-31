@@ -50,13 +50,17 @@ late_power_state() {
     fi
 }
 
-late_panel_ready() {
+late_panel_hardware_ready() {
     [ "$(getprop sys.boot_completed)" = "1" ] &&
     [ "$(getprop ro.build.fingerprint)" = "Pico/Phoenix_ovs/PICOA8110:10/5.13.7/smartcm.1761817909:user/dev-keys" ] &&
     [ "$(getprop ro.boot.dtbo_idx)" = "7" ] &&
-    [ "$(getprop sys.pvr.display.type)" = "120.000000" ] &&
     [ "$(getprop persist.pvr.display.type)" = "jdi493120" ] &&
     grep -q 'mode:.*4320x2160x120x441618vid' /sys/kernel/debug/dri/0/state
+}
+
+late_panel_ready() {
+    late_panel_hardware_ready &&
+    [ "$(getprop sys.pvr.display.type)" = "120.000000" ]
 }
 
 late_panel_resync() {
@@ -65,8 +69,29 @@ late_panel_resync() {
         log -t pico4_120hz "late resync: skipped opted out or V-Sleep"
         return 0
     fi
-    if ! late_panel_ready || [ "$(late_power_state)" != on ]; then
-        log -t pico4_120hz "late resync: skipped not ready/awake at 120"
+    if [ "$(late_power_state)" != on ]; then
+        log -t pico4_120hz "late resync: skipped not awake"
+        return 0
+    fi
+    if ! late_panel_hardware_ready; then
+        log -t pico4_120hz "late resync: deferred hardware not ready at 120"
+        return 2
+    fi
+    # Vendor startup may overwrite the reporting prop with 72/90 even though
+    # the exact locked DTBO and active DRM mode are already 120. Restore only
+    # the existing service's logical property, never request a hardware mode.
+    case "$(getprop sys.pvr.display.type)" in
+        72.000000|90.000000)
+            setprop sys.pvr.display.type 120.000000 || return 2
+            log -t pico4_120hz "late resync: realigned stale reporting prop"
+            sleep 1 ;;
+    esac
+    if ! late_panel_ready; then
+        log -t pico4_120hz "late resync: deferred logical rate not ready"
+        return 2
+    fi
+    if [ "$(late_power_state)" != on ] || [ -f "$NOSCREENFIX" ] || vsleep_owned; then
+        log -t pico4_120hz "late resync: skipped state changed before cycle"
         return 0
     fi
     if ! mkdir /dev/.pico4_120hz_b9665_late_resync 2>/dev/null; then
@@ -177,9 +202,15 @@ late_panel_resync() {
         vsleep_owned || clamp_eyebuffer
         sleep 5
         n=$((n+1))
-        # Wait 10 seconds after configuration, while clamping the eyebuffer.
-        if [ "$n" -eq 2 ] && [ "$late_resync_pending" = 1 ]; then
-            late_panel_resync || true
+        # Prefer 10 seconds. If readiness fails before any power action,
+        # retry once at the previously qualified 25-second point.
+        if [ "$late_resync_pending" = 1 ] &&
+           { [ "$n" -eq 2 ] || [ "$n" -eq 5 ]; }; then
+            resync_result=0
+            late_panel_resync || resync_result=$?
+            if [ "$resync_result" -ne 2 ] || [ "$n" -eq 5 ]; then
+                late_resync_pending=0
+            fi
         fi
     done
 
