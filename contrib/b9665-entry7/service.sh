@@ -35,6 +35,84 @@ clamp_eyebuffer() {
     setcfg pxr_config_package sdk_eyebufferY,2160
 }
 
+# b9665 ordinary boots can show a split/line until the panel is reinitialized.
+# Only this exact adaptation calls the late fix. A volatile /dev lock makes
+# this a single attempted cycle per boot, even if Magisk runs service twice.
+late_power_state() {
+    power_state=$(dumpsys -t 3 power 2>/dev/null) || return 1
+    if printf '%s\n' "$power_state" | grep -q 'mWakefulness=Awake' &&
+       printf '%s\n' "$power_state" | grep -q 'Display Power: state=ON'; then
+        printf '%s\n' on
+    elif printf '%s\n' "$power_state" | grep -q 'Display Power: state=OFF'; then
+        printf '%s\n' off
+    else
+        printf '%s\n' unknown
+    fi
+}
+
+late_panel_ready() {
+    [ "$(getprop sys.boot_completed)" = "1" ] &&
+    [ "$(getprop ro.build.fingerprint)" = "Pico/Phoenix_ovs/PICOA8110:10/5.13.7/smartcm.1761817909:user/dev-keys" ] &&
+    [ "$(getprop ro.boot.dtbo_idx)" = "7" ] &&
+    [ "$(getprop sys.pvr.display.type)" = "120.000000" ] &&
+    [ "$(getprop persist.pvr.display.type)" = "jdi493120" ] &&
+    grep -q 'mode:.*4320x2160x120x441618vid' /sys/kernel/debug/dri/0/state
+}
+
+late_panel_resync() {
+    # Preserve the upstream opt-out and V-Sleep ownership.
+    if [ -f "$NOSCREENFIX" ] || vsleep_owned; then
+        log -t pico4_120hz "late resync: skipped opted out or V-Sleep"
+        return 0
+    fi
+    if ! late_panel_ready || [ "$(late_power_state)" != on ]; then
+        log -t pico4_120hz "late resync: skipped not ready/awake at 120"
+        return 0
+    fi
+    if ! mkdir /dev/.pico4_120hz_b9665_late_resync 2>/dev/null; then
+        log -t pico4_120hz "late resync: skipped already attempted this boot"
+        return 0
+    fi
+    log -t pico4_120hz "late resync: start on/120"
+    input keyevent KEYCODE_POWER || {
+        log -t pico4_120hz "late resync: failed power off request"
+        return 1
+    }
+    tries_off=0
+    while [ "$tries_off" -lt 6 ]; do
+        [ "$(late_power_state)" = off ] && break
+        sleep 1
+        tries_off=$((tries_off+1))
+    done
+    if [ "$(late_power_state)" != off ]; then
+        log -t pico4_120hz "late resync: screen did not confirm OFF; no blind toggle"
+        return 1
+    fi
+    log -t pico4_120hz "late resync: screen OFF confirmed"
+    sleep 3
+    # Do not toggle a screen already awakened by the wearer.
+    if [ "$(late_power_state)" = off ]; then
+        input keyevent KEYCODE_POWER || {
+            log -t pico4_120hz "late resync: failed power on request"
+            return 1
+        }
+    elif [ "$(late_power_state)" != on ]; then
+        log -t pico4_120hz "late resync: unknown screen state; no blind toggle"
+        return 1
+    fi
+    tries_on=0
+    while [ "$tries_on" -lt 8 ]; do
+        if [ "$(late_power_state)" = on ] && late_panel_ready; then
+            log -t pico4_120hz "late resync: PASS screen ON/120 verified"
+            return 0
+        fi
+        sleep 1
+        tries_on=$((tries_on+1))
+    done
+    log -t pico4_120hz "late resync: FAIL screen ON/120 not confirmed"
+    return 1
+}
+
 (
     until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 1; done
 
@@ -75,7 +153,9 @@ clamp_eyebuffer() {
     # drops screen_fix_once only when it actually flashes the dtbo, and
     # this script consumes it. The DRM dpms sysfs node would be cleaner
     # than power-key events but is 0444, unwritable even for root.
+    late_resync_pending=1
     if [ -f "$MODDIR/screen_fix_once" ]; then
+        late_resync_pending=0
         rm -f "$MODDIR/screen_fix_once"
         if [ -f "$NOSCREENFIX" ]; then
             log -t pico4_120hz "panel resync skipped: $NOSCREENFIX present"
@@ -97,6 +177,10 @@ clamp_eyebuffer() {
         vsleep_owned || clamp_eyebuffer
         sleep 5
         n=$((n+1))
+        # Wait 25 seconds after configuration, while clamping the eyebuffer.
+        if [ "$n" -eq 5 ] && [ "$late_resync_pending" = 1 ]; then
+            late_panel_resync || true
+        fi
     done
 
     # Pico3dResolution (com.hamer.res3d) can rewrite sdk_eyebuffer at any time.
