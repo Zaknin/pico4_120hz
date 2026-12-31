@@ -177,8 +177,8 @@ late_panel_resync() {
         vsleep_owned || clamp_eyebuffer
         sleep 5
         n=$((n+1))
-        # Wait 25 seconds after configuration, while clamping the eyebuffer.
-        if [ "$n" -eq 5 ] && [ "$late_resync_pending" = 1 ]; then
+        # Wait 10 seconds after configuration, while clamping the eyebuffer.
+        if [ "$n" -eq 2 ] && [ "$late_resync_pending" = 1 ]; then
             late_panel_resync || true
         fi
     done
