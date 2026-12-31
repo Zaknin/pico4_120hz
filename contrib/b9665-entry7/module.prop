@@ -1,0 +1,6 @@
+id=pico4_120hz
+name=Pico4 120Hz Display Unlock (b9665 experimental)
+version=v1.2.1-b9665-entry7
+versionCode=5
+author=hhhbwc (local adaptation)
+description=Only exact b9665 Sharp DTBO entry 7. Experimental.

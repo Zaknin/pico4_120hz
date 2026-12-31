@@ -23,3 +23,6 @@ pico4-display-analysis/panel-level/
 pico4-display-analysis/recovery-edl/
 pico4-display-analysis/release-v1.0.0/
 config-device.gz
+
+# Local qualification evidence, device dumps, and private build inputs.
+/local-work/
